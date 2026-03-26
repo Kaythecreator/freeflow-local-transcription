@@ -228,6 +228,9 @@ struct GeneralSettingsView: View {
                 SettingsCard("Updates", icon: "arrow.triangle.2.circlepath") {
                     updatesSection
                 }
+                SettingsCard("Engine", icon: "waveform.badge.mic") {
+                    transcriptionEngineSection
+                }
                 SettingsCard("API Key", icon: "key.fill") {
                     apiKeySection
                 }
@@ -400,13 +403,40 @@ struct GeneralSettingsView: View {
         }
     }
 
+    // MARK: Transcription Engine
+
+    private var transcriptionEngineSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Choose one engine. This single toggle controls both transcription and post-processing.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Picker("Engine", selection: $appState.transcriptionProvider) {
+                ForEach(TranscriptionProvider.allCases) { provider in
+                    Text(provider.title).tag(provider)
+                }
+            }
+            .pickerStyle(.radioGroup)
+
+            Text(appState.transcriptionProvider.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     // MARK: API Key
 
     private var apiKeySection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("FreeFlow uses Groq's whisper-large-v3 model for transcription.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if appState.transcriptionProvider == .groq {
+                Text("Groq mode requires an API key and uses Groq for both transcription and post-processing.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Apple mode uses on-device transcription and on-device post-processing. API key is not required.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             HStack(spacing: 8) {
                 SecureField("Enter your Groq API key", text: $apiKeyInput)
@@ -1406,7 +1436,7 @@ struct RunLogEntryView: View {
                             title: "Transcribe Audio",
                             content: {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("Sent audio to Groq whisper-large-v3")
+                                    Text("Sent audio to selected transcription engine")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .textSelection(.enabled)
