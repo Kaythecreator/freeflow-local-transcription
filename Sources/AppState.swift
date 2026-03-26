@@ -10,6 +10,28 @@ import os.log
 
 private let recordingLog = OSLog(subsystem: "com.zachlatta.freeflow", category: "Recording")
 
+
+enum TranscriptionProvider: String, CaseIterable, Identifiable {
+    case groq
+    case appleSpeech
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .groq: return "Groq (Whisper API)"
+        case .appleSpeech: return "Apple Speech Framework"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .groq: return "Fast cloud transcription with whisper-large-v3"
+        case .appleSpeech: return "On-device / Apple speech recognition"
+        }
+    }
+}
+
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case prompts
@@ -114,6 +136,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
     private let shortcutStartDelayStorageKey = "shortcut_start_delay"
     private let preserveClipboardStorageKey = "preserve_clipboard"
     private let forceHTTP2TranscriptionStorageKey = "force_http2_transcription"
+    private let transcriptionProviderStorageKey = "transcription_provider"
     private let soundVolumeStorageKey = "sound_volume"
     private let transcribingIndicatorDelay: TimeInterval = 1.0
     private let clipboardRestoreDelay: TimeInterval = 0.15
@@ -214,6 +237,12 @@ final class AppState: ObservableObject, @unchecked Sendable {
         }
     }
 
+    @Published var transcriptionProvider: TranscriptionProvider {
+        didSet {
+            UserDefaults.standard.set(transcriptionProvider.rawValue, forKey: transcriptionProviderStorageKey)
+        }
+    }
+
     @Published var soundVolume: Float {
         didSet {
             UserDefaults.standard.set(soundVolume, forKey: soundVolumeStorageKey)
@@ -291,6 +320,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
             ? true
             : UserDefaults.standard.bool(forKey: preserveClipboardStorageKey)
         let forceHTTP2Transcription = UserDefaults.standard.bool(forKey: forceHTTP2TranscriptionStorageKey)
+        let transcriptionProviderRaw = UserDefaults.standard.string(forKey: transcriptionProviderStorageKey) ?? TranscriptionProvider.groq.rawValue
+        let transcriptionProvider = TranscriptionProvider(rawValue: transcriptionProviderRaw) ?? .groq
         let soundVolume: Float = UserDefaults.standard.object(forKey: soundVolumeStorageKey) != nil
             ? UserDefaults.standard.float(forKey: soundVolumeStorageKey) : 1.0
         let initialAccessibility = AXIsProcessTrusted()
@@ -324,6 +355,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
         self.shortcutStartDelay = shortcutStartDelay
         self.preserveClipboard = preserveClipboard
         self.forceHTTP2Transcription = forceHTTP2Transcription
+        self.transcriptionProvider = transcriptionProvider
         self.soundVolume = soundVolume
         self.pipelineHistory = savedHistory
         self.hasAccessibility = initialAccessibility
@@ -987,17 +1019,23 @@ final class AppState: ObservableObject, @unchecked Sendable {
             } catch {}
         }
 
-        let transcriptionService = TranscriptionService(
-            apiKey: apiKey,
-            baseURL: apiBaseURL,
-            forceHTTP2: forceHTTP2Transcription
-        )
         let postProcessingService = PostProcessingService(apiKey: apiKey, baseURL: apiBaseURL)
 
         Task {
             do {
-                async let transcript = transcriptionService.transcribe(fileURL: transcriptionFileURL)
-                let rawTranscript = try await transcript
+                let rawTranscript: String
+                switch transcriptionProvider {
+                case .groq:
+                    let transcriptionService = TranscriptionService(
+                        apiKey: apiKey,
+                        baseURL: apiBaseURL,
+                        forceHTTP2: forceHTTP2Transcription
+                    )
+                    rawTranscript = try await transcriptionService.transcribe(fileURL: transcriptionFileURL)
+                case .appleSpeech:
+                    let appleService = AppleSpeechTranscriptionService()
+                    rawTranscript = try await appleService.transcribe(fileURL: transcriptionFileURL)
+                }
                 let appContext: AppContext
                 if let sessionContext {
                     appContext = sessionContext
@@ -1012,20 +1050,26 @@ final class AppState: ObservableObject, @unchecked Sendable {
                 let finalTranscript: String
                 let processingStatus: String
                 let postProcessingPrompt: String
-                do {
-                    let postProcessingResult = try await postProcessingService.postProcess(
-                        transcript: rawTranscript,
-                        context: appContext,
-                        customVocabulary: customVocabulary,
-                        customSystemPrompt: customSystemPrompt
-                    )
-                    finalTranscript = postProcessingResult.transcript
-                    processingStatus = "Post-processing succeeded"
-                    postProcessingPrompt = postProcessingResult.prompt
-                } catch {
+                if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     finalTranscript = rawTranscript
-                    processingStatus = "Post-processing failed, using raw transcript"
+                    processingStatus = "Post-processing skipped (no API key configured)"
                     postProcessingPrompt = ""
+                } else {
+                    do {
+                        let postProcessingResult = try await postProcessingService.postProcess(
+                            transcript: rawTranscript,
+                            context: appContext,
+                            customVocabulary: customVocabulary,
+                            customSystemPrompt: customSystemPrompt
+                        )
+                        finalTranscript = postProcessingResult.transcript
+                        processingStatus = "Post-processing succeeded"
+                        postProcessingPrompt = postProcessingResult.prompt
+                    } catch {
+                        finalTranscript = rawTranscript
+                        processingStatus = "Post-processing failed, using raw transcript"
+                        postProcessingPrompt = ""
+                    }
                 }
                 await MainActor.run {
                     self.lastContextSummary = appContext.contextSummary

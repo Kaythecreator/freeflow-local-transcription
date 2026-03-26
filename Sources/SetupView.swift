@@ -11,6 +11,7 @@ struct SetupView: View {
     private let freeflowRepoURL = URL(string: "https://github.com/zachlatta/freeflow")!
     private enum SetupStep: Int, CaseIterable {
         case welcome = 0
+        case transcriptionEngine
         case apiKey
         case micPermission
         case accessibility
@@ -90,7 +91,7 @@ struct SetupView: View {
                                     validateAndContinue()
                                 }
                                 .keyboardShortcut(.defaultAction)
-                                .disabled(apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isValidatingKey)
+                                .disabled(appState.transcriptionProvider == .groq && (apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isValidatingKey))
                             } else if currentStep == .vocabulary {
                                 Button("Continue") {
                                     saveCustomVocabularyAndContinue()
@@ -166,6 +167,8 @@ struct SetupView: View {
         switch currentStep {
         case .welcome:
             welcomeStep
+        case .transcriptionEngine:
+            transcriptionEngineStep
         case .apiKey:
             apiKeyStep
         case .micPermission:
@@ -309,17 +312,61 @@ struct SetupView: View {
         }
     }
 
+    var transcriptionEngineStep: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "waveform.badge.mic")
+                .font(.system(size: 60))
+                .foregroundStyle(.blue)
+
+            Text("Choose Transcription Engine")
+                .font(.title)
+                .fontWeight(.bold)
+
+            Text("Pick how FreeFlow should transcribe your speech.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(TranscriptionProvider.allCases) { provider in
+                    Button {
+                        appState.transcriptionProvider = provider
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: appState.transcriptionProvider == provider ? "largecircle.fill.circle" : "circle")
+                                .foregroundStyle(.blue)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(provider.title)
+                                    .font(.headline)
+                                Text(provider.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(12)
+                        .background(Color(nsColor: .controlBackgroundColor))
+                        .cornerRadius(8)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     var apiKeyStep: some View {
         VStack(spacing: 20) {
             Image(systemName: "key.fill")
                 .font(.system(size: 60))
                 .foregroundStyle(.blue)
 
-            Text("Groq API Key")
+            Text(appState.transcriptionProvider == .groq ? "Groq API Key" : "Optional Groq API Key")
                 .font(.title)
                 .fontWeight(.bold)
 
-            Text("FreeFlow uses Groq for fast, high-accuracy transcription.")
+            Text(appState.transcriptionProvider == .groq
+                 ? "FreeFlow uses Groq for fast, high-accuracy transcription."
+                 : "Apple Speech will handle transcription. Add a Groq key only if you want AI post-processing and richer context cleanup.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -870,9 +917,17 @@ struct SetupView: View {
 
     func validateAndContinue() {
         let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        isValidatingKey = true
         keyValidationError = nil
 
+        if key.isEmpty && appState.transcriptionProvider == .appleSpeech {
+            appState.apiKey = ""
+            withAnimation {
+                currentStep = nextStep(currentStep)
+            }
+            return
+        }
+
+        isValidatingKey = true
         Task {
             let valid = await TranscriptionService.validateAPIKey(key, baseURL: appState.apiBaseURL)
             await MainActor.run {
@@ -1003,12 +1058,19 @@ struct SetupView: View {
 
                 Task {
                     do {
-                        let service = TranscriptionService(
-                            apiKey: appState.apiKey,
-                            baseURL: appState.apiBaseURL,
-                            forceHTTP2: appState.forceHTTP2Transcription
-                        )
-                        let transcript = try await service.transcribe(fileURL: url)
+                        let transcript: String
+                        switch appState.transcriptionProvider {
+                        case .groq:
+                            let service = TranscriptionService(
+                                apiKey: appState.apiKey,
+                                baseURL: appState.apiBaseURL,
+                                forceHTTP2: appState.forceHTTP2Transcription
+                            )
+                            transcript = try await service.transcribe(fileURL: url)
+                        case .appleSpeech:
+                            let service = AppleSpeechTranscriptionService()
+                            transcript = try await service.transcribe(fileURL: url)
+                        }
                         await MainActor.run {
                             testHotkeyHarness.isTranscribing = false
                             testTranscript = transcript
