@@ -228,7 +228,7 @@ struct GeneralSettingsView: View {
                 SettingsCard("Updates", icon: "arrow.triangle.2.circlepath") {
                     updatesSection
                 }
-                SettingsCard("Transcription Engine", icon: "waveform.badge.mic") {
+                SettingsCard("Engine", icon: "waveform.badge.mic") {
                     transcriptionEngineSection
                 }
                 SettingsCard("API Key", icon: "key.fill") {
@@ -407,7 +407,7 @@ struct GeneralSettingsView: View {
 
     private var transcriptionEngineSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Choose how audio is transcribed.")
+            Text("Choose one engine. This single toggle controls both transcription and post-processing.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -429,17 +429,17 @@ struct GeneralSettingsView: View {
     private var apiKeySection: some View {
         VStack(alignment: .leading, spacing: 10) {
             if appState.transcriptionProvider == .groq {
-                Text("FreeFlow uses Groq's whisper-large-v3 model for transcription.")
+                Text("Groq mode requires an API key and uses Groq for both transcription and post-processing.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("Using Apple Speech Framework for transcription. Add an API key only if you also want AI post-processing/context features.")
+                Text("Apple mode uses on-device transcription and on-device post-processing. API key is not required.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             HStack(spacing: 8) {
-                SecureField("Enter your Groq API key (optional for Apple mode)", text: $apiKeyInput)
+                SecureField("Enter your Groq API key", text: $apiKeyInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                     .disabled(isValidatingKey)

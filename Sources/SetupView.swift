@@ -322,7 +322,7 @@ struct SetupView: View {
                 .font(.title)
                 .fontWeight(.bold)
 
-            Text("Pick how FreeFlow should transcribe your speech.")
+            Text("Pick one engine. This controls both transcription and post-processing.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -952,11 +952,17 @@ struct SetupView: View {
     }
 
     private func previousStep(_ step: SetupStep) -> SetupStep {
+        if step == .micPermission && appState.transcriptionProvider == .appleSpeech {
+            return .transcriptionEngine
+        }
         let previous = SetupStep(rawValue: step.rawValue - 1)
         return previous ?? .welcome
     }
 
     private func nextStep(_ step: SetupStep) -> SetupStep {
+        if step == .transcriptionEngine && appState.transcriptionProvider == .appleSpeech {
+            return .micPermission
+        }
         let next = SetupStep(rawValue: step.rawValue + 1)
         return next ?? .ready
     }

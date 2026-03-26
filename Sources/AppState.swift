@@ -26,8 +26,8 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .groq: return "Fast cloud transcription with whisper-large-v3"
-        case .appleSpeech: return "On-device / Apple speech recognition"
+        case .groq: return "Groq handles both transcription and post-processing"
+        case .appleSpeech: return "Apple on-device stack handles both transcription and post-processing"
         }
     }
 }
@@ -1050,20 +1050,40 @@ final class AppState: ObservableObject, @unchecked Sendable {
                 let finalTranscript: String
                 let processingStatus: String
                 let postProcessingPrompt: String
-                if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    finalTranscript = rawTranscript
-                    processingStatus = "Post-processing skipped (no API key configured)"
-                    postProcessingPrompt = ""
-                } else {
+
+                switch transcriptionProvider {
+                case .groq:
+                    if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        finalTranscript = rawTranscript
+                        processingStatus = "Post-processing skipped (no API key configured)"
+                        postProcessingPrompt = ""
+                    } else {
+                        do {
+                            let postProcessingResult = try await postProcessingService.postProcess(
+                                transcript: rawTranscript,
+                                context: appContext,
+                                customVocabulary: customVocabulary,
+                                customSystemPrompt: customSystemPrompt
+                            )
+                            finalTranscript = postProcessingResult.transcript
+                            processingStatus = "Post-processing succeeded (Groq)"
+                            postProcessingPrompt = postProcessingResult.prompt
+                        } catch {
+                            finalTranscript = rawTranscript
+                            processingStatus = "Post-processing failed, using raw transcript"
+                            postProcessingPrompt = ""
+                        }
+                    }
+                case .appleSpeech:
                     do {
-                        let postProcessingResult = try await postProcessingService.postProcess(
+                        let applePostProcessor = ApplePostProcessingService()
+                        let postProcessingResult = try await applePostProcessor.postProcess(
                             transcript: rawTranscript,
                             context: appContext,
-                            customVocabulary: customVocabulary,
-                            customSystemPrompt: customSystemPrompt
+                            customVocabulary: customVocabulary
                         )
                         finalTranscript = postProcessingResult.transcript
-                        processingStatus = "Post-processing succeeded"
+                        processingStatus = "Post-processing succeeded (Apple on-device)"
                         postProcessingPrompt = postProcessingResult.prompt
                     } catch {
                         finalTranscript = rawTranscript
